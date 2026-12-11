@@ -1,0 +1,119 @@
+name: PO0 防火墙
+description: 自动上报出口 IP，查询防火墙白名单。
+author: SchweppesSoda
+icon: network
+
+env_schema:
+  OFFICIAL_TIMER_ENABLED:
+    options: ["true", "false"]
+    default_value: "true"
+    name: 启用定期上报
+    description: "自动上报启用时生效。关闭后仍可在网络变化时上报。修改立即生效。"
+  OFFICIAL_INTERVAL_SECONDS:
+    default_value: "600"
+    name: 上报间隔（秒）
+    description: "默认 600 秒（10 分钟），范围 60～86400 秒。修改立即生效。"
+  PO0_FIREWALL_TOKENS:
+    name: 上报账号
+    description: "格式：Token@槽位|名称，例如 pgnfw_...@0|手机。@0～@9 对应 #1～#10，不填槽位则自动分配。多账号用换行或分号分隔，Token 不可重复。修改后运行“PO0 防火墙 · 保存配置”。"
+  OFFICIAL_NETWORK_TARGETS_ENABLED:
+    name: 按网络选择账号
+    default_value: "false"
+    options: ["false", "true"]
+    description: "默认关闭。开启后，上报账号用于蜂窝，Wi-Fi 使用下方账号。修改立即生效。"
+  PO0_FIREWALL_WIFI_TOKENS:
+    name: Wi-Fi 账号
+    description: "格式同上报账号，仅在按网络选择开启时使用。留空保留原值，填 - 清空。修改后运行“PO0 防火墙 · 保存配置”。"
+  SKIP_WIFI_SSIDS:
+    name: 跳过的 Wi-Fi 名称（SSID）
+    description: "这些 Wi-Fi 下暂停上报；多个名称用英文分号分隔，区分大小写。读取不到名称时继续，仅“强制上报”可绕过。修改立即生效。"
+  NOTIFY_SUCCESS:
+    name: 手动检查成功时通知
+    default_value: "false"
+    options: ["true", "false"]
+    description: "更新白名单后会通知；开启后，手动检查命中已有记录也通知。"
+  NOTIFY_FAILURE:
+    name: 检查失败时通知
+    default_value: "true"
+    options: ["true", "false"]
+
+scriptings:
+# 查看与手动操作
+  - generic:
+      name: PO0 防火墙 · 查看配置
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙状态
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 保存配置
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 启用自动上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 停用自动上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 强制上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 查询白名单
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 清除配置
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 最近结果
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 立即上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+# 自动上报
+  - schedule:
+      name: PO0 防火墙 · 定时上报
+      cron: "* * * * *"
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 90
+      debug: false
+  - network:
+      name: PO0 防火墙 · 网络变化上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261031-mist-theme-v1"
+      update_interval: 86400
+      timeout: 90
+      debug: false
+
+widgets:
+  - name: PO0 防火墙状态
+    script_name: PO0 防火墙状态

@@ -1,0 +1,12 @@
+scripts/po0/relay/lan-worker/src/000-runtime-header.sh
+scripts/po0/relay/lan-worker/src/010-ui-primitives.sh
+scripts/po0/relay/lan-worker/src/020-version-usage-config-paths.sh
+scripts/po0/relay/lan-worker/src/030-update-settings.sh
+scripts/po0/relay/lan-worker/src/040-update-utilities.sh
+scripts/po0/relay/lan-worker/src/050-state-files-prompt-input.sh
+scripts/po0/relay/lan-worker/src/060-retirement-migration.sh
+scripts/po0/relay/lan-worker/src/130-manager-update-mirror.sh
+scripts/po0/relay/lan-worker/src/190-update-caddy.sh
+scripts/po0/relay/lan-worker/src/210-manager-update-http.sh
+scripts/po0/relay/lan-worker/src/230-update-install.sh
+scripts/po0/relay/lan-worker/src/990-main-menu-dispatch.sh

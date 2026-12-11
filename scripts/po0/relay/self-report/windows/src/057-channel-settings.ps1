@@ -1,0 +1,93 @@
+# Local controls and scheduler entries are independent for each channel.
+$script:OfficialIntervalSeconds = $OfficialIntervalSeconds
+$script:WorkerTimerEnabled = $true
+$script:OfficialTimerEnabled = $true
+$script:WorkerNetworkEnabled = $true
+$script:OfficialNetworkEnabled = $true
+$script:WorkerAutoEnabled = $true
+$script:OfficialAutoEnabled = $true
+$script:WorkerName = ""
+$script:Po0FirewallNames = ""
+
+function Get-ChannelAutoLabel {
+    param([ValidateSet("worker", "official")][string]$Channel)
+    $enabled = if ($Channel -eq "worker") { $script:WorkerAutoEnabled } else { $script:OfficialAutoEnabled }
+    if ($enabled) { return "已启用" }
+    return "已停用（保留配置）"
+}
+
+function Get-OfficialAccountName {
+    param([int]$Index)
+    $names = @(([string]$script:Po0FirewallNames) -split '[;；\r\n]')
+    if ($Index -gt 0 -and $Index -le $names.Count -and $names[$Index - 1].Trim()) { return $names[$Index - 1].Trim() }
+    return "官方账号 $Index"
+}
+
+function Show-OfficialTargetNames {
+    try { $count = @(Get-Po0FirewallTokenItems).Count } catch { return }
+    for ($index = 1; $index -le $count; $index++) {
+        Write-PanelRow "账号 $index" (Get-OfficialAccountName $index)
+    }
+}
+
+function Update-ChannelScheduleIfInstalled {
+    param([ValidateSet('all','worker','official')][string]$Channel='all')
+    Sync-ScheduledReporterTasks -Mode refresh -Channel $Channel | Out-Null
+}
+function Test-ChannelAutoPaused {
+    param([string]$Channel)
+    $enabled = if ($Channel -eq 'official') { $script:OfficialAutoEnabled } else { $script:WorkerAutoEnabled }
+    return [bool]($script:SchedulePaused -or -not $enabled)
+}
+
+function Sync-OfficialAccountNames {
+    param([AllowEmptyString()][string]$PreviousTokens)
+    $oldNames = @(([string]$script:Po0FirewallNames) -split '[;；\r\n]')
+    $oldItems = @($PreviousTokens -split '[,;，；\s]+' | Where-Object { $_ })
+    $mapped = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+    for ($i = 0; $i -lt $oldItems.Count; $i++) {
+        if ($i -lt $oldNames.Count) { $mapped[($oldItems[$i] -split '@')[0]] = $oldNames[$i] }
+    }
+    $newNames = @(foreach ($item in @(Get-Po0FirewallTokenItems)) {
+        if ($mapped.ContainsKey($item.Token)) { $mapped[$item.Token] } else { '' }
+    })
+    $script:Po0FirewallNames = $newNames -join ';'
+}
+
+
+function Get-ChannelIntervalLabel {
+    param([string]$Channel)
+    $enabled = if ($Channel -eq 'official') { $script:OfficialTimerEnabled } else { $script:WorkerTimerEnabled }
+    return "$(Get-ChannelIntervalSeconds $Channel) 秒" + $(if ($enabled) { '' } else { '（暂不使用）' })
+}
+
+function Get-ChannelPeriodicLabel {
+    param([string]$Channel = 'official')
+    $interval = Format-Po0Duration (Get-ChannelIntervalSeconds $Channel)
+    if ($script:OfficialTimerEnabled) { return "每 $interval" }
+    return "已关闭（保留间隔 $interval）"
+}
+
+function Set-ChannelPeriodicInteractive {
+    param([ValidateSet('worker','official')][string]$Channel)
+    $enabled = if ($Channel -eq 'official') { $script:OfficialTimerEnabled } else { $script:WorkerTimerEnabled }
+    $nextEnabled = Read-YesNoDefault '启用定期上报（关闭保留网络变化触发和原间隔）' $enabled
+    $maximum = if ($Channel -eq 'worker') { $script:MaxMinutes * 60 } else { 86400 }
+    $value = Read-Default "上报间隔（秒，60..$maximum，60 的倍数；定期关闭时暂不使用）" ([string](Get-ChannelIntervalSeconds $Channel))
+    $seconds = 0
+    if (-not [int]::TryParse($value,[ref]$seconds) -or $seconds -lt 60 -or $seconds -gt $maximum -or $seconds % 60) { throw '无效上报间隔。' }
+    if ($Channel -eq 'official') { $script:OfficialTimerEnabled = $nextEnabled; $script:OfficialIntervalSeconds = $seconds }
+    else { $script:WorkerTimerEnabled = $nextEnabled; $script:Minutes = $seconds / 60 }
+    Save-ClientConfig
+    Update-ChannelScheduleIfInstalled $Channel
+}
+
+function Show-ChannelConfig {
+    param([string]$Channel = 'official')
+    Write-PanelSection '官方账号'
+    Show-OfficialTargetNames
+    Write-PanelRow 'Token / 槽位' $(if ($script:Po0FirewallTokens) { $script:Po0FirewallTokens } else { '未配置' })
+    Write-PanelSection '自动上报'
+    Write-PanelStatusRow '自动上报' (Get-ChannelAutoLabel official)
+    Write-PanelStatusRow '定期上报' (Get-ChannelPeriodicLabel official)
+}
