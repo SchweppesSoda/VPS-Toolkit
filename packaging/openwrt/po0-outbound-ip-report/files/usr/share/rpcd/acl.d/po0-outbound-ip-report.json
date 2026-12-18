@@ -1,0 +1,13 @@
+{
+  "po0-outbound-ip-report": {
+    "description": "管理 PO0 防火墙账号、网络绑定和上报设置",
+    "read": {
+      "uci": [ "po0_outbound_ip_report" ],
+      "ubus": { "file": [ "exec" ], "service": [ "list" ] }
+    },
+    "write": {
+      "uci": [ "po0_outbound_ip_report" ],
+      "ubus": { "file": [ "exec" ], "service": [ "set" ], "uci": [ "commit" ] }
+    }
+  }
+}

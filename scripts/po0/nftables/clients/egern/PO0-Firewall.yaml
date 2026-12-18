@@ -1,0 +1,128 @@
+name: PO0 防火墙
+description: 检查当前出口 IP，按需更新 PO0 防火墙白名单。首次使用请填写上报账号，再运行“保存配置”。
+author: SchweppesSoda
+icon: network
+
+env_schema:
+  PO0_FIREWALL_TOKENS:
+    name: 上报账号
+    description: "填入 Token 即可。槽位和备注可选，例如 pgnfw_...@0|手机，其中 @0 表示第 1 个槽位。多个账号可用空格、制表符、换行、英文逗号或英文分号分隔。修改后请运行“保存配置”。"
+  OFFICIAL_API_CHANNEL:
+    name: 上报通道
+    options: ["自动", "43.142.1.200", "124.221.69.228", "Cloudflare"]
+    default_value: "自动"
+    description: "所有账号共用，切换立即生效。“自动”按顺序尝试两个 IP，都暂时不可用时再尝试已配置的 Cloudflare。固定槽位建议选“自动”。"
+  PO0_FIREWALL_SERVICE_IDS:
+    name: Cloudflare 服务编号
+    description: "选择 Cloudflare 时必填。按账号顺序填入控制台链接中的 serviceId，分隔方式同“上报账号”。每个 Token 只填一次，Wi-Fi 独有账号排在最后。留空保留原编号，填 - 清空。修改后请运行“保存配置”。"
+  OFFICIAL_NETWORK_TARGETS_ENABLED:
+    name: 按网络选择账号
+    default_value: "false"
+    options: ["false", "true"]
+    description: "默认所有网络都用“上报账号”。如需分开上报，请先保存下方的 Wi-Fi 账号，再开启此项。开启后，“上报账号”只用于蜂窝网络。"
+  PO0_FIREWALL_WIFI_TOKENS:
+    name: Wi-Fi 账号
+    description: "仅在开启“按网络选择账号”后使用。填写格式和分隔方式与“上报账号”相同。留空保留原账号，填 - 清空。修改后请运行“保存配置”。"
+  SKIP_WIFI_SSIDS:
+    name: 跳过的 Wi-Fi 名称（SSID）
+    description: "连接这些 Wi-Fi 时暂停上报，仍可手动“强制上报”。多个名称用英文分号分隔，区分大小写。无法读取 Wi-Fi 名称时照常上报。"
+  OFFICIAL_TIMER_ENABLED:
+    options: ["true", "false"]
+    default_value: "true"
+    name: 启用定期上报
+    description: "关闭后只在网络变化时自动检查。要暂停两种自动检查，请运行“停用自动上报”。"
+  OFFICIAL_INTERVAL_SECONDS:
+    default_value: "600"
+    name: 上报间隔（秒）
+    description: "默认 600 秒（10 分钟）。请输入 60～86400 之间的整数，仅影响定期检查。"
+  NOTIFY_SUCCESS:
+    name: 手动检查成功时通知
+    default_value: "false"
+    options: ["true", "false"]
+    description: "更新白名单后会自动通知。开启后，手动检查发现当前出口已放行时也会通知。"
+  NOTIFY_FAILURE:
+    name: 检查失败时通知
+    default_value: "true"
+    options: ["true", "false"]
+    description: "检查或更新白名单失败时发送通知。关闭后仍可在“最近结果”中查看失败原因。"
+
+scriptings:
+# 查看与手动操作
+  - generic:
+      name: PO0 防火墙 · 查看配置
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙状态
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 保存配置
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 启用自动上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 停用自动上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 强制上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 查询白名单
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 清除配置
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 10
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 最近结果
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+  - generic:
+      name: PO0 防火墙 · 立即上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 90
+      debug: true
+# 自动上报
+  - schedule:
+      name: PO0 防火墙 · 定时上报
+      cron: "* * * * *"
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 90
+      debug: false
+  - network:
+      name: PO0 防火墙 · 网络变化上报
+      script_url: "https://raw.githubusercontent.com/SchweppesSoda/VPS-Toolkit/main/scripts/po0/nftables/clients/egern/po0-firewall.js?v=20261218-beacon-16"
+      update_interval: 86400
+      timeout: 90
+      debug: false
+
+widgets:
+  - name: PO0 防火墙状态
+    script_name: PO0 防火墙状态
