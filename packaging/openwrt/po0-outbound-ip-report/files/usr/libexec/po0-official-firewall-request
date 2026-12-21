@@ -1,0 +1,158 @@
+#!/bin/sh
+set -eu
+
+. /usr/libexec/po0-official-transport
+budget='/var/run/po0-outbound-ip-report/official.budget'
+
+fail() {
+	printf '%s\n' "$1" >&2
+	exit 1
+}
+
+safe_id() {
+	[ "${#1}" -le 64 ] 2>/dev/null || return 1
+	case "${1:-}" in
+		''|*[!A-Za-z0-9_-]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+uci_get() {
+	uci -q get "po0_outbound_ip_report.${1}.${2}" 2>/dev/null || true
+}
+
+target="${1:-}"
+action="${2:-}"
+slot="${3:-}"
+safe_id "$target" || fail 'invalid official target id'
+case "$action" in
+	status)
+	[ "$#" -eq 2 ] || fail 'status does not accept a slot or extra argument'
+		;;
+	add)
+	[ "$#" -le 3 ] || fail 'add accepts only an optional slot'
+		;;
+	*) fail 'usage: po0-official-firewall-request <target-id> <status|add> [slot]' ;;
+esac
+case "$slot" in
+	'') ;;
+	[0-9]) ;;
+	*) fail 'official slot must be empty or 0..9' ;;
+esac
+command -v uci >/dev/null 2>&1 || fail 'uci is required'
+command -v curl >/dev/null 2>&1 || fail 'curl is required'
+
+# The upstream router routes this local source address to the selected WAN.
+source_ip="${PO0_OFFICIAL_SOURCE_IP:-}"
+if [ -n "$source_ip" ]; then
+	printf '%s\n' "$source_ip" | awk -F. '
+		NF != 4 { exit 1 }
+		{ for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || length($i) > 3 || $i + 0 > 255) exit 1 }
+	' || fail 'official source IPv4 is invalid'
+	command -v ip >/dev/null 2>&1 || fail 'ip is required for source IPv4 selection'
+	ip -o -4 address show | awk -v wanted="$source_ip" '
+		{ split($4, addr, "/"); if (addr[1] == wanted) found = 1 }
+		END { exit !found }
+	' || fail 'official source IPv4 is not assigned to this device'
+fi
+
+target_type="$(uci -q get "po0_outbound_ip_report.${target}" 2>/dev/null || true)"
+[ "$target_type" = 'official_target' ] || fail 'official target does not exist'
+enabled="$(uci_get "$target" enabled)"
+case "$enabled" in
+	0|false|no|off) fail 'official target is disabled' ;;
+esac
+credential="$(uci_get "$target" token)"
+TOKEN="${credential%%:*}"
+case "$TOKEN" in
+	pgnfw_*)
+		remainder="${TOKEN#pgnfw_}"
+		case "$remainder" in
+			''|*[!A-Za-z0-9._~-]*) fail 'official target token is missing or invalid' ;;
+		esac
+		[ "${#remainder}" -le 240 ] 2>/dev/null || fail 'official target token is missing or invalid'
+		;;
+	*) fail 'official target token is missing or invalid' ;;
+esac
+
+channel="$(uci_get "$target" channel)"
+case "$channel" in ''|auto|new|old|cf) ;; *) fail 'invalid official channel' ;; esac
+service_id="$(uci_get "$target" service_id)"
+if [ -n "$service_id" ]; then
+    case "$service_id" in 0*|*[!0-9]*) fail 'invalid service ID' ;; esac
+    [ "${#service_id}" -le 12 ] || fail 'invalid service ID'
+    case "$credential" in *:*) [ "$credential" = "$TOKEN:$service_id" ] || fail 'conflicting service IDs' ;; esac
+    credential="$TOKEN:$service_id"
+fi
+credential="$credential:${channel:-auto}"
+dns=''
+if [ -n "$source_ip" ]; then
+    dns="$(uci_get main probe_dns_server)"
+    dns="${dns:-192.168.88.1}"
+fi
+
+# Keep the token out of argv and process listings. mwan3 prints its command
+# line, so callers pass only the target id, action and optional slot. Curl's
+# raw stderr and response headers can contain the token-bearing URL; neither is
+# ever copied to caller-visible output.
+umask 077
+tmp_dir="$(mktemp -d /tmp/po0-official-request.XXXXXX 2>/dev/null || printf '')"
+[ -n "$tmp_dir" ] || fail 'official request temporary storage is unavailable'
+cleanup_tmp_dir() {
+	[ -n "${tmp_dir:-}" ] || return 0
+	[ -d "$tmp_dir" ] && [ ! -L "$tmp_dir" ] || return 0
+	rm -rf "$tmp_dir" 2>/dev/null || true
+}
+handle_hup() { cleanup_tmp_dir; exit 129; }
+handle_int() { cleanup_tmp_dir; exit 130; }
+handle_term() { cleanup_tmp_dir; exit 143; }
+trap cleanup_tmp_dir EXIT
+trap handle_hup HUP
+trap handle_int INT
+trap handle_term TERM
+body_file="$tmp_dir/body"
+header_file="$tmp_dir/headers"
+
+po0_exchange "$credential" "$action" "$slot" "$budget" "$source_ip" "$dns" || exit $?
+
+redact_response_token() {
+	# The official API includes its token in successful JSON responses.
+	# Replace literal occurrences before returning the body to the runner.
+	# POSIX shell expansion keeps the credential out of child-process argv.
+	remaining="$(cat "$body_file")"
+	redacted=''
+	while :; do
+		case "$remaining" in
+			*"$TOKEN"*)
+				redacted="${redacted}${remaining%%"$TOKEN"*}[redacted]"
+				remaining="${remaining#*"$TOKEN"}"
+				;;
+			*)
+				printf '%s' "${redacted}${remaining}" > "$body_file"
+				return 0
+				;;
+		esac
+	done
+}
+
+response_contains_sensitive_data() {
+	file="$1"
+	response_data="$(cat "$file")"
+	case "$response_data" in
+		*"$TOKEN"*) return 0 ;;
+	esac
+	# Headers and unexpected request URLs must still stay private.
+	if grep -Fqi -- '/api/firewall' "$file" ||
+        grep -Fqi -- 'firewall.php?' "$file" ||
+		grep -Fqi -- 'authorization' "$file"; then
+		return 0
+	fi
+	return 1
+}
+
+redact_response_token
+if response_contains_sensitive_data "$body_file" || response_contains_sensitive_data "$header_file"; then
+    fail 'official response contained sensitive request data'
+fi
+cat "$body_file"
+printf '\n'

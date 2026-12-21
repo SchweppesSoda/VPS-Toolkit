@@ -1,0 +1,138 @@
+# POSIX transport shared by the OpenWrt helper and both standalone Bash builds.
+# Only timestamps are stored. The caller holds the client's normal run lock.
+po0_write_window() (
+    umask 077
+    file="$1"
+    mode="$2"
+    [ ! -L "$file" ] || return 1
+    now="$(date +%s)" || return 1
+    [ ! -e "$file" ] || [ -f "$file" ] || return 1
+    input=/dev/null
+    [ ! -f "$file" ] || input="$file"
+    if [ "$mode" = status ] && [ "$input" = /dev/null ]; then return 0; fi
+    window="$(awk -v now="$now" -v mode="$mode" -v delay="${3:-600}" '
+        $1 == "until" && $2 > now { until=$2; next }
+        $1 ~ /^[0-9]+$/ && $1 > now-600 { times[++n]=$1 }
+        END {
+            if (mode == "limit") {
+                if (delay < 600) delay=600
+                if (until < now+delay) until=now+delay
+            } else if (until || (mode == "add" && n >= 10)) exit 1
+            if (until) printf "until %.0f\n", until
+            for (i=1;i<=n;i++) print times[i]
+            if (mode == "add") print now
+        }' "$input")" || { printf '%s\n' '官方防火墙已限频，请稍后再试。' >&2; return 1; }
+    [ "$mode" != status ] || return 0
+    tmp="$(mktemp "$file.XXXXXX")" || return 1
+    printf '%s\n' "$window" > "$tmp" && mv -f "$tmp" "$file" || { rm -f "$tmp"; return 1; }
+)
+
+# Bypass synthetic DNS answers on a source-bound OpenWrt gateway.
+po0_console_ipv4() {
+    case "$1" in ''|*[!0-9.]*) return 1 ;; esac
+    nslookup console.po0.io "$1" 2>/dev/null | awk '
+        /^Name:/ { answer=1; next }
+        answer && /^Address( [0-9]+)?:/ {
+            ip=$NF
+            if (ip !~ /^[0-9.]+$/ || split(ip,a,".") != 4) next
+            ok=1
+            for (i=1; i<=4; i++) if (a[i]=="" || a[i]>255) ok=0
+            if (!ok || a[1]==0 || a[1]==127 || a[1]>=224 || (a[1]==198 && (a[2]==18 || a[2]==19))) next
+            print ip; found=1; exit
+        }
+        END { if (!found) exit 1 }'
+}
+
+# The caller validates credentials, supplies a private temp directory and
+# chooses the WAN. Exit 75 selects the old IP, 76 the console. Only status requests may switch.
+po0_exchange() {
+    local endpoint credential token sid operation slot url method console_add budget source_ip
+    local curl_rc http_code body_size header_size delay
+    local channel route base resolve_ip
+    credential="$1"; operation="$2"; slot="$3"; budget="$4"; source_ip="${5:-}"
+    channel=auto
+    case "$credential" in
+        *:auto|*:new|*:old|*:cf) channel="${credential##*:}"; credential="${credential%:*}" ;;
+    esac
+    token="${credential%%:*}"
+    sid=''
+    if [ "$token" != "$credential" ]; then
+        sid="${credential#*:}"
+        case "$sid" in ''|0*|*[!0-9]*) return 1 ;; esac
+        [ "${#sid}" -le 12 ] || return 1
+    fi
+    route="$channel"
+    if [ "$channel" = auto ]; then route="${PO0_READ_ROUTE:-new}"; fi
+    method=GET
+    console_add=0
+    resolve_ip=''
+    case "$route" in
+        new|old)
+            endpoint='https://43.142.1.200/api/firewall'
+            if [ "$route" = old ]; then endpoint='https://124.221.69.228/api/firewall'; fi
+            url="$endpoint/$token"
+            if [ "$operation" = add ]; then
+                method=POST
+                url="$url/add${slot:+?slot=$slot}"
+            fi
+            ;;
+        cf)
+            [ -n "$sid" ] || { printf '%s\n' 'Cloudflare 需要服务编号。' >&2; return 1; }
+            base='https://console.po0.io/modules/servers/penguin/api/firewall.php'
+            url="$base?action=status&serviceId=$sid&token=$token"
+            if [ "$operation" = add ]; then
+                if [ -n "$slot" ] && [ "$channel" != cf ]; then
+                    printf '%s\n' '自动切换到 Cloudflare 时只查询固定槽位。' >&2
+                    return 1
+                fi
+                url="$base?action=add&serviceId=$sid&token=$token${slot:+&slot=$slot}"
+                console_add=1
+            fi
+            if [ -n "${6:-}" ]; then
+                resolve_ip="$(po0_console_ipv4 "$6")" || { printf '%s\n' 'Cloudflare 真实 DNS 解析失败。' >&2; return 1; }
+            fi
+            ;;
+        *) return 1 ;;
+    esac
+    po0_write_window "$budget" "$operation" || return 1
+    while :; do
+        : > "$body_file" && : > "$header_file" || return 1
+        # No token in argv, no implicit curlrc, redirects, proxy or POST retries.
+        curl_rc=0
+        http_code="$({
+            printf 'url = "%s"\nrequest = "%s"\n' "$url" "$method"
+            [ -z "$resolve_ip" ] || printf 'resolve = "console.po0.io:443:%s"\n' "$resolve_ip"
+            [ -z "$source_ip" ] || printf 'interface = "%s"\n' "$source_ip"
+        } | env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+            curl -q -4sS --noproxy '*' --proto '=https' --tlsv1.2 --connect-timeout 5 --max-time 20 \
+            --max-filesize 65536 --output "$body_file" --dump-header "$header_file" \
+            --write-out '%{http_code}' --config - 2>/dev/null)" || curl_rc=$?
+        [ -f "$body_file" ] && [ ! -L "$body_file" ] && [ -f "$header_file" ] && [ ! -L "$header_file" ] || return 1
+        body_size="$(wc -c < "$body_file")" || return 1
+        header_size="$(wc -c < "$header_file")" || return 1
+        if [ "$http_code" = 429 ]; then
+            delay="$(awk 'tolower($1)=="retry-after:" {gsub(/\r/,"",$2); if ($2 ~ /^[0-9]+$/ && length($2)<=9) print $2; exit}' "$header_file")"
+            po0_write_window "$budget" limit "${delay:-600}" || return 1
+            printf '%s\n' '官方防火墙已限频（HTTP 429），请稍后再试。' >&2
+            return 1
+        fi
+        [ "$body_size" -le 65536 ] || { printf 'official response body exceeded the 64K limit.\n' >&2; return 1; }
+        [ "$header_size" -le 16384 ] || { printf 'official response headers exceeded the 16K limit.\n' >&2; return 1; }
+        if [ "$operation" = status ] && [ "$channel" = auto ]; then
+            case "$curl_rc:$http_code" in
+                7:*|28:*|52:*|56:*|0:502|0:503|0:504)
+                    if [ "$route" = new ]; then return 75; fi
+                    if [ "$route" = old ] && [ -n "$sid" ]; then return 76; fi
+                    ;;
+            esac
+        fi
+        case "$curl_rc:$http_code" in
+            0:2[0-9][0-9]) ;;
+            *) printf 'official request failed (curl exit %s, HTTP %s).\n' "$curl_rc" "${http_code:-unknown}" >&2; return 1 ;;
+        esac
+        [ "$console_add" = 1 ] || return 0
+        # Never treat HTML or a generic console acknowledgement as proof.
+        console_add=0
+        url="$base?action=status&serviceId=$sid&token=$token"
+    done
+}

@@ -1,0 +1,203 @@
+#!/bin/sh
+# Called only via the PO0 control helper. No user-supplied hosts or package paths.
+set -eu
+umask 077
+pkg=po0-outbound-ip-report
+repo=SchweppesSoda/VPS-Toolkit
+base=/var/run/po0-outbound-ip-report
+work="$base/update"
+conf=/etc/config/po0_outbound_ip_report
+self=/usr/libexec/po0-apk-upgrade
+daemon=/sbin/start-stop-daemon
+apply=/tmp/po0-outbound-ip-report.official.apply
+state="$work/state"
+
+installed() {
+    apk --no-network query --installed --format json --fields name,version "$pkg" 2>/dev/null |
+        jsonfilter -e '@[0].version' 2>/dev/null | grep -Ex '[0-9]{4}\.[0-9]{2}\.[0-9]{2}-r[0-9]+'
+}
+
+secure_dir() {
+    [ ! -L "$1" ] || return 1
+    [ -d "$1" ] || mkdir -m 700 "$1" || return 1
+    [ "$(ls -ldn "$1" | awk 'NR == 1 {print $3}')" = 0 ] && chmod 700 "$1"
+}
+
+save_state() {
+    printf 'status=%s\ncurrent=%s\ntag=%s\nversion=%s\nmessage=%s\n' \
+        "$1" "$current" "$tag" "$version" "$2" > "$work/state.tmp"
+    mv -f "$work/state.tmp" "$state"
+}
+
+fail() {
+    save_state error "$1"
+    exit 1
+}
+
+download() {
+    curl -q -fsSL --proto '=https' --proto-redir '=https' --max-redirs 4 \
+        --connect-timeout 8 --max-time 45 --max-filesize "$3" --output "$2" "$1" 2>/dev/null &&
+        [ -s "$2" ] && [ "$(wc -c < "$2")" -le "$3" ]
+}
+
+digest() {
+    jsonfilter -i "$work/release" -e "@.assets[@.name=\"$1\"].digest" |
+        sed -nE 's/^sha256:([0-9a-f]{64})$/\1/p'
+}
+
+version_for_tag() {
+    case "$1" in ''|*[!a-z0-9.-]*) return 1 ;; esac
+    printf '%s\n' "$1" | sed -nE 's/^po0-(apk-)?v([0-9]{4}\.[0-9]{2}\.[0-9]{2})\.([1-9][0-9]{0,5})$/\2-r\3/p'
+}
+
+release_info() {
+    download "https://api.github.com/repos/$repo/releases/tags/$tag" "$work/release" 262144 ||
+        fail '无法读取指定发行版。'
+    [ "$(jsonfilter -i "$work/release" -e '@.tag_name')" = "$tag" ] &&
+        [ "$(jsonfilter -i "$work/release" -e '@.draft')" = false ] &&
+        [ "$(jsonfilter -i "$work/release" -e '@.prerelease')" = false ] ||
+        fail '发行版已撤回或尚未正式发布。'
+    sha="$(digest "$pkg.apk")"
+    manifest_sha="$(digest checksums.txt)"
+    [ "${#sha}" = 64 ] && [ "${#manifest_sha}" = 64 ] || fail '发行版缺少完整的 SHA-256 摘要。'
+}
+
+check_update() {
+    rm -f "$work/candidate"
+    download "https://api.github.com/repos/$repo/releases?per_page=100" "$work/releases" 4194304 ||
+        fail '无法获取 GitHub 发行列表，请稍后重试。'
+    jsonfilter -i "$work/releases" -e '@[*].tag_name' > "$work/tags" || fail '发行列表无效。'
+    idx=0
+    best="$current"
+    found=0
+    while IFS= read -r candidate; do
+        i=$idx
+        idx=$((idx+1))
+        v="$(version_for_tag "$candidate")" || continue
+        [ -n "$v" ] || continue
+        [ "$(jsonfilter -i "$work/releases" -e "@[$i].draft")" = false ] || continue
+        [ "$(jsonfilter -i "$work/releases" -e "@[$i].prerelease")" = false ] || continue
+        [ "$(jsonfilter -i "$work/releases" -e "@[$i].assets[@.name=\"$pkg.apk\"].name")" = "$pkg.apk" ] || continue
+        found=1
+        if [ "$(apk version -t "$v" "$best")" = '>' ]; then
+            best="$v"
+            tag="$candidate"
+        fi
+    done < "$work/tags"
+    [ "$found" = 1 ] || fail '最近的发行列表中没有正式 APK。'
+    if [ -z "$tag" ]; then save_state current '没有可用的新版本。'; return; fi
+    version="$best"
+    release_info
+    printf '%s %s %s %s %s\n' "$tag" "$current" "$sha" "$manifest_sha" "$(date +%s)" > "$work/candidate"
+    save_state available '发现新版，请确认后升级。'
+}
+
+file_sha() { sha256sum "$1" | cut -d ' ' -f 1; }
+
+install_update() {
+    [ -s "$work/candidate" ] || fail '请先检查更新。'
+    read -r tag prior expected expected_manifest checked < "$work/candidate"
+    version="$(version_for_tag "$tag")"
+    now="$(date +%s)"
+    [ -n "$version" ] && [ "$tag" = "$1" ] && [ "$prior" = "$current" ] &&
+        [ "$(apk version -t "$version" "$current")" = '>' ] &&
+        [ "$now" -ge "$checked" ] && [ "$now" -le $((checked+900)) ] || fail '升级信息已失效，请重新检查。'
+    release_info
+    [ "$sha" = "$expected" ] && [ "$manifest_sha" = "$expected_manifest" ] ||
+        fail '发行文件已变更，请重新核实。'
+    asset="https://github.com/$repo/releases/download/$tag"
+    save_state running '正在下载并验证 APK。'
+    download "$asset/checksums.txt" "$work/sums" 65536 &&
+        [ "$(file_sha "$work/sums")" = "$manifest_sha" ] &&
+        [ "$(awk -v name="$pkg.apk" '$2==name && NF==2 {print $1}' "$work/sums")" = "$sha" ] ||
+        fail '校验清单与 GitHub 摘要不符。'
+    file="$work/$pkg.apk"
+    download "$asset/$pkg.apk" "$file" 4194304 && [ "$(file_sha "$file")" = "$sha" ] ||
+        fail 'APK 下载或校验失败。'
+    # Use an isolated local transaction. Only the expected package upgrade is allowed.
+    apk --no-network --allow-untrusted add --simulate "$file" > "$work/plan" 2>&1 ||
+        fail 'APK 安装预检失败，请检查版本兼容性和空间。'
+    [ "$(grep -Ec '^\([0-9]+/[0-9]+\)' "$work/plan")" = 1 ] &&
+        grep -Fqx "(1/1) Upgrading $pkg ($current -> $version)" "$work/plan" ||
+        fail '预检包含其他包或版本不符，已停止安装。'
+    changes="$(uci -q changes po0_outbound_ip_report)" || fail '无法核实配置状态。'
+    [ -z "$changes" ] && mkdir "$base/official.lock" 2>/dev/null ||
+        fail '上报正在运行或存在未提交的设置，请稍后重试。'
+    locked=1
+    printf '%s\n' "$$" > "$base/official.lock/pid"
+    was_running=0
+    /etc/init.d/po0-outbound-ip-report running >/dev/null 2>&1 && was_running=1
+    [ -f "$conf" ] && [ ! -L "$conf" ] && cp "$conf" "$work/config.before" &&
+        chmod 600 "$work/config.before" || fail '无法保存本机配置恢复点。'
+    save_state running '正在原地升级，请勿断电。'
+    date +%s > "$work/quiet"
+    mv -f "$work/quiet" "$apply" || fail '无法标记静默升级。'
+    apk --no-network --allow-untrusted add "$file" > "$work/install.log" 2>&1 ||
+        fail '安装失败，请检查本机安装日志和服务状态。'
+    current="$(installed)" || fail '无法回读安装版本。'
+    [ "$current" = "$version" ] || fail '升级后的实际版本不符。'
+    [ -f "$conf" ] && [ ! -L "$conf" ] && [ "$(file_sha "$conf")" = "$(file_sha "$work/config.before")" ] || fail '配置有变动，请核对本机恢复点。'
+    if [ "$was_running" = 1 ]; then
+        tries=0
+        until /etc/init.d/po0-outbound-ip-report running >/dev/null 2>&1; do
+            tries=$((tries+1))
+            [ "$tries" -lt 8 ] || fail '新版已安装，但未确认服务已启动。'
+            sleep 1
+        done
+    fi
+    rm -f "$work/candidate"
+    save_state done '升级完成，配置已核对。请刷新页面。'
+}
+
+secure_dir "$base" && secure_dir "$work" || exit 1
+tag=''
+version=''
+current=''
+if [ "${1:-}" = progress ] && [ -f "$state" ]; then cat "$state"; exit 0; fi
+if [ "${1:-}" != worker ]; then current="$(installed)" || exit 1; fi
+case "${1:-}" in
+    progress)
+        printf 'status=idle\ncurrent=%s\n' "$current" ;;
+    check|install)
+        if [ "$1" = install ]; then [ -n "$(version_for_tag "${2:-}")" ] || exit 1; fi
+        # Recover an interrupted worker only when its recorded PID is gone.
+        if [ -s "$work/busy/pid" ]; then
+            owner="$(cat "$work/busy/pid")"
+            case "$owner" in
+                ''|*[!0-9]*) exit 1 ;;
+                *) if ! kill -0 "$owner" 2>/dev/null; then
+                       rm -f "$work/busy/pid"
+                       rmdir "$work/busy" || exit 1
+                   fi ;;
+            esac
+        fi
+        if ! mkdir "$work/busy" 2>/dev/null; then
+            printf 'status=busy\nmessage=已有升级任务，请稍后重试。\n'
+            exit 0
+        fi
+        save_state running '正在检查发行信息。'
+        # Continue from a private copy when apk replaces the installed script.
+        if ! cp "$self" "$work/job.sh" || ! "$daemon" -S -b -m -p "$work/busy/pid" -x /bin/sh -- "$work/job.sh" worker "$1" "${2:-}"; then
+            rm -f "$work/busy/pid"
+            rmdir "$work/busy"
+            fail '无法启动升级任务。'
+        fi
+        cat "$state" ;;
+    worker)
+        [ "$0" = "$work/job.sh" ] && [ -d "$work/busy" ] || exit 1
+        locked=0
+        cleanup() {
+            if [ "$locked" = 1 ]; then
+                rm -f "$base/official.lock/pid"
+                rmdir "$base/official.lock"
+            fi
+            if grep -qx "status=running" "$state"; then save_state error '任务中断，请重新检查。'; fi
+            rm -f "$work/releases" "$work/release" "$work/tags" "$work/sums" "$work/$pkg.apk" "$work/job.sh" "$work/busy/pid"
+            rmdir "$work/busy"
+        }
+        trap cleanup EXIT
+        trap 'exit 1' HUP INT TERM
+        current="$(installed)" || fail '无法回读当前版本。'
+        case "$2" in check) check_update ;; install) install_update "${3:-}" ;; *) exit 1 ;; esac ;;
+    *) exit 2 ;;
+esac
