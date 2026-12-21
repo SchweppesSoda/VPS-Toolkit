@@ -7,13 +7,26 @@
     return 0
 }
 
+# One alternate buffer per session. Clearing a frame alone leaves the shell
+# command in scrollback, and clearing scrollback would destroy user history.
+$script:Po0MenuScreenActive = $false
+
 function Start-Po0Menu {
-    if ((Get-Po0MenuHeight) -gt 0) {
-        try {
-            if ($Host.UI.SupportsVirtualTerminal) { [Console]::Write(('{0}[H{0}[2J' -f [char]27)) }
-            else { [Console]::Clear() }
-        } catch {}
-    }
+    if (-not (Get-Po0MenuHeight)) { return }
+    try {
+        if (-not (Test-Po0VirtualTerminal)) { [Console]::Clear(); return }
+        if (-not $script:Po0MenuScreenActive) {
+            $script:Po0MenuScreenActive = $true
+            [Console]::Write(('{0}[?1049h' -f [char]27))
+        }
+        [Console]::Write(('{0}[H{0}[2J' -f [char]27))
+    } catch {}
+}
+
+function Exit-Po0MenuScreen {
+    if (-not $script:Po0MenuScreenActive) { return }
+    try { [Console]::Write(('{0}[0m{0}[?1049l' -f [char]27)) } catch {}
+    $script:Po0MenuScreenActive = $false
 }
 
 # The key handler is console-independent. A shortcut takes precedence only
@@ -102,13 +115,19 @@ function Write-Po0MenuControls {
 
 function Read-Po0MenuNavigation {
     param($State, $Items)
+    $oldCtrlC = $null
     try {
         $bottom = [Console]::CursorTop
         $top = $bottom - $State.Rows
         if ($top -lt 0) { return 'm' }
+        # A processed Ctrl+C can leave ReadKey blocked until the next key
+        # on Windows PowerShell 5.1. Handle it here, then restore line input.
+        $oldCtrlC = [Console]::TreatControlCAsInput
+        [Console]::TreatControlCAsInput = $true
         Write-Po0MenuControls $State
         while ($true) {
             $key = [Console]::ReadKey($true)
+            if ($key.KeyChar -eq [char]3) { exit 130 }
             if ((Get-Po0DisplayWidth) -ne $State.Width -or (Get-Po0MenuHeight) -ne $State.Height) { return 'm' }
             $previous = $State.Highlight
             $pending = $State.Pending
@@ -147,7 +166,10 @@ function Read-Po0MenuNavigation {
             }
         }
     } catch [System.ArgumentOutOfRangeException] { return 'm' }
-    finally { Write-Po0UiText '' }
+    finally {
+        if ($null -ne $oldCtrlC) { [Console]::TreatControlCAsInput = $oldCtrlC }
+        Write-Po0UiText ''
+    }
 }
 
 # Each entry supplies section|action|hint. Derive shortcuts and bounds from

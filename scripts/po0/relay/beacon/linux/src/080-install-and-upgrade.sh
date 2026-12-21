@@ -147,6 +147,7 @@ upgrade_self_from_download() {
     if [[ "${reopen_mode}" == "--reopen-menu" ]]; then
         read_prompt "更新完成。按回车打开新版菜单..." >/dev/null || true
         printf '正在重新打开新版菜单：%s --menu\n' "${dest}"
+        po0_menu_leave
         exec_updated_script "${dest}" --menu
         printf '重新打开新版脚本失败，请手动执行：%s --menu\n' "${dest}" >&2
         return 1

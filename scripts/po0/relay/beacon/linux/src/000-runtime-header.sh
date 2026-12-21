@@ -4,10 +4,10 @@ set -uo pipefail
 PO0_RELEASE_DOWNLOAD_BASE_URL="${PO0_RELEASE_DOWNLOAD_BASE_URL:-https://github.com/SchweppesSoda/VPS-Toolkit/releases/latest/download}"
 DOWNLOAD_URL="${PO0_OUTBOUND_IP_REPORT_DOWNLOAD_URL:-${PO0_RELEASE_DOWNLOAD_BASE_URL}/po0-outbound-ip-report.sh}"
 SCRIPT_NAME="po0-outbound-ip-report"
-SCRIPT_VERSION="2026.12.20+build.1"
-SCRIPT_RELEASE_DATE="2026-12-20"
+SCRIPT_VERSION="2026.12.21+build.1"
+SCRIPT_RELEASE_DATE="2026-12-21"
 # CHANGELOG_BEGIN
-# - 使用当前 Beacon 配置和任务，保留指定的配置与日志路径。
+# - 全屏菜单与终端历史分开显示，退出后恢复原画面。
 # CHANGELOG_END
 PO0_PLATFORM="Linux"
 PANEL_VALUE_COLUMN=24

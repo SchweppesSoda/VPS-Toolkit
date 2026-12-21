@@ -306,6 +306,29 @@ for platform in linux macos; do
             )
             [[ "$(grep -c '检查出口，按需放行' "$test_dir/wide")" == 3 ]]
             if grep -q 'pgnfw_' "$test_dir/wide"; then exit 1; fi
+            # Redirected output never switches buffers. Exercise the TTY branch
+            # separately with the same key reader and a deterministic screen.
+            if grep -Fq $'\033[?1049' "$test_dir/wide"; then exit 1; fi
+            (
+                enter=$'\033[?1049h' leave=$'\033[0m\033[?1049l'
+                printf 'm8\nq0\n' > "$test_dir/keys"
+                screen="$(po0_menu_fullscreen 8<"$test_dir/keys")"
+                [[ "$screen" == "$enter"*'维护与诊断'*"$leave" ]]
+                body="${screen#"$enter"}"; body="${body%"$leave"}"
+                [[ "$body" != *$'\033[?1049'* && "$body" != *$'\033[3J'* ]]
+                po0_menu_loop() { printf failure; exit 23; }
+                rc=0
+                screen="$(po0_menu_fullscreen)" || rc=$?
+                [[ "$rc" == 23 && "$screen" == "${enter}failure${leave}" ]]
+                po0_menu_loop() { po0_menu_leave; printf reopened; }
+                [[ "$(po0_menu_fullscreen)" == "${enter}${leave}reopened" ]]
+                PO0_MENU_SCREEN=1
+                read_prompt() { printf '%s\n' "$1" >> "$test_dir/pages-$platform"; }
+                long_view() { printf '\033[32mrow-%s\033[0m\n' {1..19}; }
+                po0_menu_view 6 long_view > "$test_dir/paged"
+                [[ "$(grep -c 'row-' "$test_dir/paged")" == 19 ]]
+                [[ "$(grep -c '下一页' "$test_dir/pages-$platform")" == 1 ]]
+            )
             (
                 unset NO_COLOR
                 TERM=xterm-256color COLORTERM=truecolor LANG=en_US.UTF-8

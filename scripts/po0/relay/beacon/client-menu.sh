@@ -328,12 +328,45 @@ beacon_clear_report_log() {
     printf '已清空上报日志。\n'
 }
 
+# Finish the action (and release its lock) before waiting for page turns.
+# Only display output is buffered. Questions continue to use /dev/tty.
+po0_menu_view() {
+    local footer="$1" text line visible cell_width rows used=0 rc=0
+    local sgr=$'\033''\[[0-9;]*m'
+    shift
+    if [[ "${PO0_MENU_SCREEN:-0}" != 1 || "$PO0_MENU_KEYS" != 1 ]]; then "$@"; return $?; fi
+    po0_menu_clear
+    local PO0_MENU_VIEW=1 COLUMNS="$PO0_MENU_WIDTH"
+    text="$("$@")" || rc=$?
+    while [[ -n "$text" ]]; do
+        line="${text%%$'\n'*}"
+        if [[ "$text" == *$'\n'* ]]; then text="${text#*$'\n'}"; else text=''; fi
+        visible="$line"
+        while [[ "$visible" =~ $sgr ]]; do visible="${visible/"${BASH_REMATCH[0]}"/}"; done
+        po0_measure_cell "$visible"
+        rows=$(( (cell_width + PO0_MENU_WIDTH - 1) / PO0_MENU_WIDTH ))
+        (( rows > 0 )) || rows=1
+        if (( used && used + rows > PO0_MENU_HEIGHT - footer )); then
+            read_prompt '按回车查看下一页...' >/dev/null || break
+            po0_menu_clear
+            used=0
+        fi
+        printf '%s\n' "$line"
+        used=$((used + rows))
+    done
+    return "$rc"
+}
+
+po0_menu_recent_results() {
+    print_title 'Beacon / 最近上报结果'
+    show_recent_report_results
+}
+
 recent_report_menu() {
     local choice focus=0
     while true; do
-        po0_menu_begin
-        print_title 'Beacon / 最近上报结果'
-        show_recent_report_results
+        po0_menu_begin defer
+        po0_menu_view 6 po0_menu_recent_results
         po0_menu_select '返回主菜单' '日志|清空上报日志|保留最近一次检查结果' || return 0
         case "$choice" in
             m) continue ;;
@@ -345,12 +378,39 @@ recent_report_menu() {
     done
 }
 
+# Keep the shell's scrollback intact. The subshell owns the traps, so a
+# caller's cleanup handlers survive both a normal return and an interruption.
+po0_menu_leave() {
+    [[ "${PO0_MENU_SCREEN:-0}" == 1 ]] || return 0
+    PO0_MENU_SCREEN=0
+    printf '\033[0m\033[?1049l'
+}
+
+po0_menu_fullscreen() (
+    trap 'po0_menu_leave' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    PO0_MENU_SCREEN=1
+    printf '\033[?1049h'
+    po0_menu_loop
+)
+
 menu_loop() {
+    local PO0_MENU_SCREEN=0
+    po0_menu_begin defer
+    if (( PO0_MENU_KEYS )) && [[ -t 1 && "${MENU_CLEAR:-1}" != 0 ]]; then
+        po0_menu_fullscreen
+    else
+        po0_menu_loop
+    fi
+}
+
+po0_menu_loop() {
     local choice focus=3
     [[ -n "${PO0_FIREWALL_TOKENS:-}" ]] || focus=4
     CLIENT_MENU_UNINSTALLED=0
     while true; do
-        po0_menu_begin defer
         show_client_overview
         po0_menu_select '退出' \
             '日常|立即上报|检查出口，按需放行' \
@@ -362,18 +422,19 @@ menu_loop() {
             '客户端|查看本机配置|含完整 Token，请勿分享' \
             '|维护与诊断|更新、清理与卸载' || return 0
         case "$choice" in
-            1) run_channel_interactive official; pause_before_return ;;
-            2) show_channel_status official; pause_before_return ;;
+            1) po0_menu_view 2 run_channel_interactive official; pause_before_return ;;
+            2) po0_menu_view 2 show_channel_status official; pause_before_return ;;
             3) recent_report_menu ;;
             4) official_account_menu ;;
             5) automatic_reporting_menu ;;
             6) configure_common_interactive ;;
-            7) show_current_config; pause_before_return ;;
+            7) po0_menu_view 2 show_current_config; pause_before_return ;;
             8) client_maintenance_menu; [[ "${CLIENT_MENU_UNINSTALLED:-0}" != 1 ]] || return 0 ;;
             0) return 0 ;;
-            m) continue ;;
+            m) : ;;
             *) printf '无效选择：请输入 0-8。\n'; pause_before_return ;;
         esac
+        po0_menu_begin defer
     done
 }
 

@@ -2,10 +2,10 @@
 set -uo pipefail
 
 SCRIPT_NAME="po0-nftables-relay-manager"
-SCRIPT_VERSION="2026.12.20+build.1"
-SCRIPT_RELEASE_DATE="2026-12-20"
+SCRIPT_VERSION="2026.12.21+build.1"
+SCRIPT_RELEASE_DATE="2026-12-21"
 # CHANGELOG_BEGIN
-# - 按当前格式管理转发规则和备份，仅在没有入站保护冲突时应用。
+# - 同步脚本版本，转发管理功能不变。
 # CHANGELOG_END
 CONF_DIR="${PO0_CONF_DIR:-/etc/nftables.d}"
 MAIN_CONF="${PO0_MAIN_CONF:-/etc/nftables.conf}"

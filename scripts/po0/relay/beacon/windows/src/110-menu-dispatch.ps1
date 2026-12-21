@@ -2,14 +2,36 @@
     Read-Host "按回车返回菜单" | Out-Null
 }
 
+# Alternate screens have no scrollback. Collect only display writes, leaving
+# interactive questions live and releasing the report lock before any paging.
+function Show-Po0MenuView {
+    param([scriptblock]$Action, [int]$FooterRows = 2)
+    Start-Po0Menu
+    if (-not $script:Po0MenuScreenActive -or -not (Get-Po0MenuHeight)) { & $Action; return }
+    $writes = [Collections.Generic.List[object]]::new()
+    $script:Po0MenuOutput = $writes
+    try { & $Action }
+    finally {
+        $script:Po0MenuOutput = $null
+        foreach ($write in $writes) {
+            if ([Console]::CursorLeft -eq 0 -and [Console]::CursorTop -ge ([Console]::WindowHeight - $FooterRows)) {
+                Read-Host '按回车查看下一页' | Out-Null
+                Start-Po0Menu
+            }
+            Write-Po0UiText @write
+        }
+    }
+}
+
 function Show-RecentReportResults {
     $focus = 0
     while ($true) {
-        Start-Po0Menu
-        Write-Title 'Beacon / 最近上报结果'
-        Show-Po0FirewallCached
-        Write-PanelSection '近期运行记录'
-        Show-SelfReportLogTail -Path (Get-ChannelLogPath official)
+        Show-Po0MenuView -FooterRows 6 -Action {
+            Write-Title 'Beacon / 最近上报结果'
+            Show-Po0FirewallCached
+            Write-PanelSection '近期运行记录'
+            Show-SelfReportLogTail -Path (Get-ChannelLogPath official)
+        }
         $choice = Read-Po0Menu ([ref]$focus) '返回主菜单' @(
             '日志|清空上报日志|保留最近一次检查结果'
         )
@@ -245,6 +267,12 @@ function Invoke-ClientMaintenanceMenu {
 
 function Invoke-InteractiveMenu {
     param($Snapshot)
+    try { Invoke-Po0MenuLoop -Snapshot $Snapshot }
+    finally { Exit-Po0MenuScreen }
+}
+
+function Invoke-Po0MenuLoop {
+    param($Snapshot)
     $script:ClientMenuUninstalled = $false
     $focus = if ($script:Po0FirewallTokens) { 3 } else { 4 }
     $refresh = $false
@@ -266,13 +294,13 @@ function Invoke-InteractiveMenu {
         $refresh = $choice -notin @('1','2','3','7')
         try {
             switch ($choice) {
-                '1' { Invoke-ChannelInteractive official; Pause-Menu }
-                '2' { Show-OfficialStatusInteractive; Pause-Menu }
+                '1' { Show-Po0MenuView { Invoke-ChannelInteractive official }; Pause-Menu }
+                '2' { Show-Po0MenuView { Show-OfficialStatusInteractive }; Pause-Menu }
                 '3' { Show-RecentReportResults }
                 '4' { Invoke-OfficialAccountMenu }
                 '5' { Invoke-AutomaticReportingMenu }
                 '6' { Set-CommonConfigInteractive }
-                '7' { Show-ClientConfig; Pause-Menu }
+                '7' { Show-Po0MenuView { Show-ClientConfig }; Pause-Menu }
                 '8' { Invoke-ClientMaintenanceMenu; if ($script:ClientMenuUninstalled) { return } }
                 '0' { return }
                 'm' {}

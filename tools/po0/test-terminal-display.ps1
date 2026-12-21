@@ -113,6 +113,38 @@ $text=Capture { Write-SelfReportCompleted '本轮跳过。' }
 Assert-Contains $text '本轮跳过'
 Write-Host 'PASS: sparse responses, CJK alignment, readable intervals and single completion.'
 
+# Capture the console stream separately from PowerShell's information stream.
+& {
+    function Test-Po0VirtualTerminal { $true }
+    function Get-Po0MenuHeight { $height }
+    function Show-ClientOverview { Start-Po0Menu }
+    function Invoke-ClientMaintenanceMenu { Start-Po0Menu }
+    function Read-Po0Menu {
+        if ($fail) { throw 'fixture interruption' }
+        return $choices.Dequeue()
+    }
+    $original = [Console]::Out
+    $esc = [char]27
+    $frame = "$esc[H$esc[2J"
+    try {
+        foreach ($case in 'refresh','interrupted','plain') {
+            $writer = [IO.StringWriter]::new()
+            [Console]::SetOut($writer)
+            $height = if ($case -eq 'plain') { 0 } else { 24 }
+            $fail = $case -eq 'interrupted'
+            $choices = [Collections.Queue]::new([object[]]@('m','8','0'))
+            try { Invoke-InteractiveMenu }
+            catch { if (!$fail -or $_.Exception.Message -ne 'fixture interruption') { throw } }
+            if ($script:Po0MenuScreenActive) { throw "menu screen was not restored: $case" }
+            Exit-Po0MenuScreen  # Releasing an already closed screen must be a no-op.
+            $frames = if ($fail) { 1 } else { 4 }
+            $expected = if ($height) { "$esc[?1049h" + $frame * $frames + "$esc[0m$esc[?1049l" } else { '' }
+            if ($writer.ToString() -cne $expected) { throw "menu screen: $case" }
+        }
+    } finally { [Console]::SetOut($original) }
+}
+Write-Host 'PASS: one Windows alternate screen across refresh and submenus, restored on interruption.'
+
 # Replay native key events without reading from a real console.
 & {
     $nav = @{Focus=3; Max=8; Pending=''}

@@ -1,5 +1,7 @@
 # Shared terminal presentation; embedded in both single-file clients by manifest.
 # No requests, scheduler writes, or credentials belong in this layer.
+PO0_MENU_VIEW=0
+
 po0_display_config_id() {
     local normalized
     if declare -F official_normalize_tokens >/dev/null; then
@@ -114,9 +116,9 @@ po0_display_render() {
     local PO0_UI_WIDTH PO0_UI_HIT='*' PO0_UI_UNKNOWN=0 PO0_UI_COMMON_IP='' first_ip=1
     # Local colors prevent rich output on fd 3 from contaminating subsequent log output.
     local C_RESET C_BOLD C_DIM C_GREEN C_YELLOW C_RED C_CYAN C_PANEL C_TITLE C_SECTION C_KEY
-    setup_colors
+    if (( PO0_MENU_VIEW )); then setup_colors > /dev/tty; else setup_colors; fi
     PO0_UI_WIDTH="$(po0_terminal_width)"
-    if [[ -t 1 && "${TERM:-dumb}" != dumb ]]; then
+    if [[ "${TERM:-dumb}" != dumb && ( -t 1 || "$PO0_MENU_VIEW" == 1 ) ]]; then
         case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*|*utf-8*) PO0_UI_HIT='●' ;; esac
     fi
     while IFS='|' read -r ordinal outcome current list used limit fixed extra; do
@@ -193,7 +195,7 @@ po0_display_cached() {
 }
 
 po0_display_is_live() {
-    [[ "${SCHEDULED_RUN:-0}" != 1 ]] && { [[ "${PO0_DISPLAY_FD:-}" == 3 && -t 3 ]] || [[ -t 1 ]]; }
+    [[ "${SCHEDULED_RUN:-0}" != 1 ]] && { [[ "${PO0_DISPLAY_FD:-}" == 3 && -t 3 ]] || [[ -t 1 || "$PO0_MENU_VIEW" == 1 ]]; }
 }
 
 # Redundant progress belongs in the menu log, not above the result table.
@@ -206,7 +208,7 @@ po0_display_detail() {
 
 po0_display_live() {
     po0_display_is_live || return 0
-    if [[ "${PO0_DISPLAY_FD:-}" == 3 && -t 3 ]]; then po0_display_render "$@" >&3
+    if [[ "${PO0_DISPLAY_FD:-}" == 3 && ( -t 3 || "$PO0_MENU_VIEW" == 1 ) ]]; then po0_display_render "$@" >&3
     else po0_display_render "$@"; fi
     PO0_UI_RENDERED=1
     return 0

@@ -32,11 +32,21 @@ function Test-Po0RichOutput {
 # so bold uses an inline SGR only when colors are on and the host renders VT sequences.
 function Test-Po0UiBold {
     if (-not (Test-Po0UiColor)) { return $false }
+    return Test-Po0VirtualTerminal
+}
+
+function Test-Po0VirtualTerminal {
     try { return [bool]$Host.UI.SupportsVirtualTerminal } catch { return $false }
 }
 
+$script:Po0MenuOutput = $null
+
 function Write-Po0UiText {
     param([string]$Text, [string]$Color = '', [switch]$NoNewline, [switch]$Bold, [switch]$Dim)
+    if ($null -ne $script:Po0MenuOutput) {
+        $script:Po0MenuOutput.Add($PSBoundParameters)
+        return
+    }
     if (($Bold -or $Dim) -and $Text -and (Test-Po0UiBold)) {
         $style = if ($Bold) { 1 } else { 2 }
         $Text = '{0}[{1}m{2}{0}[0m' -f [char]27, $style, $Text

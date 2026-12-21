@@ -368,6 +368,7 @@ function Upgrade-SelfFromDownload {
         if ($ReopenMenu) {
             Read-Host "更新完成。按回车打开新版菜单" | Out-Null
             Write-Host "正在重新打开新版菜单：$dest -Menu"
+            Exit-Po0MenuScreen
             Invoke-CanonicalSelfReportMenu -ScriptPath $dest
             exit $LASTEXITCODE
         }

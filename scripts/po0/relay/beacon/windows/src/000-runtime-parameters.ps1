@@ -38,10 +38,10 @@ $ErrorActionPreference = "Stop"
 $ReleaseDownloadBaseUrl = $(if ($env:PO0_RELEASE_DOWNLOAD_BASE_URL) { $env:PO0_RELEASE_DOWNLOAD_BASE_URL } else { "https://github.com/SchweppesSoda/VPS-Toolkit/releases/latest/download" })
 $DownloadUrl = $(if ($env:PO0_OUTBOUND_IP_REPORT_PS_DOWNLOAD_URL) { $env:PO0_OUTBOUND_IP_REPORT_PS_DOWNLOAD_URL } else { "$ReleaseDownloadBaseUrl/po0-outbound-ip-report.ps1" })
 $ScriptName = "po0-outbound-ip-report"
-$ScriptVersion = "2026.12.20+build.1"
-$ScriptReleaseDate = "2026-12-20"
+$ScriptVersion = "2026.12.21+build.1"
+$ScriptReleaseDate = "2026-12-21"
 # CHANGELOG_BEGIN
-# - 使用当前 Beacon 配置和任务，保留指定的配置与日志路径。
+# - 全屏菜单与终端历史分开显示，退出后恢复原画面。
 # CHANGELOG_END
 $PanelValueColumn = 24
 # Download signature read by installed Beacon updaters: $script:TaskName = "Outbound IP Report"
